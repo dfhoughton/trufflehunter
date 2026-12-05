@@ -496,3 +496,30 @@ also not a timestamp
     }
     fs::remove_file(name).expect("could not delete file");
 }
+
+#[test]
+fn invalid_utf8() {
+    let name = "invalid_utf8.log";
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(
+        b"\n2000-1-3 2:00:00 not it\n2000-1-3 3:00:00 bad \xFF\xFE bytes\n2000-1-3 4:00:00 not it\n",
+    );
+    fs::write(name, bytes).expect("could not write file");
+    let larry = Larry::new(Path::new(name)).expect("could not make larry");
+    match fetch_lines(
+        &larry,
+        date("2000-1-3 3:00:00"),
+        date("2000-1-3 3:00:01"),
+        None,
+        None,
+        DATE.clone(),
+    ) {
+        Err(e) => panic!("error: {:?}", e),
+        Ok((offset, lines)) => {
+            assert_eq!(2, offset);
+            assert_eq!(1, lines.len());
+            assert!(lines[0].contains("bad"));
+        }
+    }
+    fs::remove_file(name).expect("could not delete file");
+}

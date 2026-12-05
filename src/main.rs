@@ -80,7 +80,8 @@ fn run(args: &Args) -> Result<(), String> {
                 if lines.is_empty() {
                     println!("no events found");
                 } else {
-                    println!("lines {} - {}", offset, offset + lines.len() - 1);
+                    // fetch_lines returns a 0-based index; line numbers shown to the user are 1-based
+                    println!("lines {} - {}", offset + 1, offset + lines.len());
                 }
             }
             for line in &lines {
@@ -105,7 +106,7 @@ fn describe_problem(p: &Problem) -> String {
         Problem::LogBefore => "events in log are before period sought".to_string(),
         Problem::MisorderedTimestamps(i1, t1, l1, i2, t2, l2) => format!(
             "the timestamp on line {}, {}, is misordered relative to that on line {}, {}\nline {}: {}\nline {}: {}",
-            i1, t1, i2, t2, i1, l1, i2, l2
+            i1 + 1, t1, i2 + 1, t2, i1 + 1, l1, i2 + 1, l2
         ),
         Problem::NormallyUnreachable => unreachable!(),
     }

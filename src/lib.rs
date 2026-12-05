@@ -101,14 +101,15 @@ pub fn fetch_lines(
 }
 
 fn misordered(larry: &Larry, i1: usize, t1: NaiveDateTime, i2: usize, t2: NaiveDateTime) -> Problem {
-    Problem::MisorderedTimestamps(
-        i1,
-        t1,
-        larry.get(i1).unwrap_or_default(),
-        i2,
-        t2,
-        larry.get(i2).unwrap_or_default(),
-    )
+    Problem::MisorderedTimestamps(i1, t1, line_lossy(larry, i1), i2, t2, line_lossy(larry, i2))
+}
+
+// read a line, replacing invalid UTF-8 rather than failing
+fn line_lossy(larry: &Larry, i: usize) -> String {
+    larry
+        .read_bytes(i)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default()
 }
 
 // show the lines after start index i up to a timestamp at or after end
@@ -126,13 +127,25 @@ fn show_from(
         .map_err(|_| Problem::NormallyUnreachable)?;
     file.seek(SeekFrom::Start(offset))
         .map_err(|_| Problem::NormallyUnreachable)?;
-    let reader = BufReader::new(file);
+    let mut reader = BufReader::new(file);
     let mut vec = Vec::new();
-    for (j, line) in reader.lines().enumerate() {
-        if j == end_offset {
-            break;
+    let mut buf = Vec::new();
+    for _ in 0..end_offset {
+        buf.clear();
+        if reader
+            .read_until(b'\n', &mut buf)
+            .map_err(|_| Problem::NormallyUnreachable)?
+            == 0
+        {
+            break; // EOF
         }
-        let s = line.map_err(|_| Problem::NormallyUnreachable)?;
+        if buf.last() == Some(&b'\n') {
+            buf.pop();
+            if buf.last() == Some(&b'\r') {
+                buf.pop();
+            }
+        }
+        let s = String::from_utf8_lossy(&buf).into_owned();
         if let Some(nd) = timestamp(&s, rx) {
             if nd >= end {
                 break;
@@ -179,8 +192,9 @@ fn get_timestamp(
 ) -> Option<(usize, NaiveDateTime)> {
     let mut i = i;
     loop {
-        match larry.get(i) {
-            Ok(s) => {
+        match larry.read_bytes(i) {
+            Ok(bytes) => {
+                let s = String::from_utf8_lossy(&bytes);
                 if let Some(nd) = timestamp(&s, time_format) {
                     return Some((i, nd));
                 }
