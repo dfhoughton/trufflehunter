@@ -7,23 +7,28 @@ log searching utility
 Usage: hun [OPTIONS] [LOG] [WHEN]...
 
 Arguments:
-  [LOG]      The log file to search in
+  [LOG]      The log file to search in ("-" to read from standard input)
   [WHEN]...  The period of time to search for events in
 
 Options:
-  -f, --format <rx>     The time stamp format
-      --long-help       Long help information explaining formats and time expressions
-      --verbose         Provide the precise time range and line numbers
-  -s, --start-line <n>  The first line to search from
-  -e, --end-line <n>    The last line to search to
-  -h, --help            Print help
-  -V, --version         Print version
+  -f, --timestamp-format <rx>  The time stamp format (--format is accepted as a deprecated alias) [alias: --format]
+      --long-help              Long help information explaining formats and time expressions
+      --verbose                Provide the precise time range and line numbers
+      --follow                 After printing the events already in the log, keep watching the file for new events in the range, stopping once the end of the range is reached
+  -s, --start-line <n>         The first line to search from
+  -e, --end-line <n>           The last line to search to
+  -C, --context <n>            Print n lines of context around the events found
+  -A, --after-context <n>      Print n lines of context after the events found
+  -B, --before-context <n>     Print n lines of context before the events found
+  -h, --help                   Print help
+  -V, --version                Print version
 ```
 
 
 Trufflehunter (hun) is a tool for quickly extracting lines from a log file
 within a specified time range. Its required arguments are a log file name and
-a time expression.
+a time expression. If the log file is given as "-", lines are read from
+standard input instead.
 
 Examples
 ========
@@ -95,6 +100,24 @@ The --start-line and --end-line options allow one to work around misordered log
 lines or failures of the time format. If trufflehunter errors out because it
 encounters misordered, or "misordered", lines, you may be able to work around
 these rough patches by specifying a sub-range of lines to search in.
+
+Context Lines
+=============
+
+The -B/--before-context, -A/--after-context, and -C/--context options print
+lines surrounding the events found, as in grep. -C n is equivalent to
+-B n -A n; if several are given, the larger value wins for each side.
+Context never extends outside the range of lines selected by --start-line
+and --end-line.
+
+Following and Standard Input
+============================
+
+With --follow, trufflehunter first prints the events already in the log and
+then watches the file for new lines in the range, stopping once a timestamp
+at or after the end of the range is seen. If the log is read from standard
+input (LOG given as "-"), lines are scanned sequentially as they arrive and
+the search stops at the end of the range or at end-of-input.
 
 The Name
 ========

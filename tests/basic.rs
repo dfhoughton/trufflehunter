@@ -56,6 +56,8 @@ fn simple_log() {
         None,
         None,
         DATE.clone(),
+        0,
+        0,
     ) {
         Err(e) => panic!("error: {:?}", e),
         Ok((offset, lines)) => {
@@ -117,6 +119,8 @@ more garbage
         None,
         None,
         DATE.clone(),
+        0,
+        0,
     ) {
         Err(e) => panic!("error: {:?}", e),
         Ok((offset, lines)) => {
@@ -194,6 +198,8 @@ more garbage
             None,
             None,
             DATE.clone(),
+            0,
+            0,
         ) {
             Err(e) => panic!("error: {:?}", e),
             Ok((offset, lines)) => {
@@ -220,7 +226,7 @@ fn big_time_test(name: &str, text: &str, count: usize) {
             end = d1 + Duration::seconds(2);
         }
         let larry = Larry::new(Path::new(name)).expect("could not make larry");
-        match fetch_lines(&larry, d1, end, None, None, DATE.clone()) {
+        match fetch_lines(&larry, d1, end, None, None, DATE.clone(), 0, 0) {
             Err(e) => panic!("error: {:?}", e),
             Ok((offset, lines)) => {
                 assert_eq!(o, offset);
@@ -321,6 +327,8 @@ fn start_line_works() {
         Some(3),
         None,
         DATE.clone(),
+        0,
+        0,
     ) {
         Err(e) => panic!("error: {:?}", e),
         Ok((_, lines)) => {
@@ -351,6 +359,8 @@ fn end_line_works() {
         None,
         Some(2),
         DATE.clone(),
+        0,
+        0,
     ) {
         Err(e) => panic!("error: {:?}", e),
         Ok((_, lines)) => {
@@ -381,6 +391,8 @@ fn before_log() {
         None,
         None,
         DATE.clone(),
+        0,
+        0,
     ) {
         Err(e) => match e {
             Problem::LogAfter => {}
@@ -414,6 +426,8 @@ fn after_log() {
         None,
         None,
         DATE.clone(),
+        0,
+        0,
     ) {
         Err(e) => match e {
             Problem::LogBefore => {}
@@ -446,6 +460,8 @@ fn misordered() {
         None,
         None,
         DATE.clone(),
+        0,
+        0,
     ) {
         Err(e) => match e {
             Problem::MisorderedTimestamps(..) => {}
@@ -481,6 +497,8 @@ also not a timestamp
         None,
         None,
         DATE.clone(),
+        0,
+        0,
     ) {
         Err(e) => match e {
             Problem::NoTimestamps => {}
@@ -495,6 +513,76 @@ also not a timestamp
         }
     }
     fs::remove_file(name).expect("could not delete file");
+}
+
+#[test]
+fn context_lines() {
+    let name = "context_lines.log";
+    fs::write(
+        name,
+        r#"
+2000-1-3 1:00:00 line 1
+2000-1-3 2:00:00 line 2
+2000-1-3 3:00:00 match
+2000-1-3 3:30:00 line 4
+2000-1-3 4:00:00 line 5
+"#,
+    )
+    .expect("could not write file");
+    let larry = Larry::new(Path::new(name)).expect("could not make larry");
+    // before and after context around the single matching line
+    match fetch_lines(
+        &larry,
+        date("2000-1-3 3:00:00"),
+        date("2000-1-3 3:00:01"),
+        None,
+        None,
+        DATE.clone(),
+        1,
+        2,
+    ) {
+        Err(e) => panic!("error: {:?}", e),
+        Ok((offset, lines)) => {
+            assert_eq!(2, offset); // 0-based index of "line 2"
+            assert_eq!(4, lines.len());
+            assert!(lines[0].contains("line 2"));
+            assert!(lines[1].contains("match"));
+            assert!(lines[2].contains("line 4"));
+            assert!(lines[3].contains("line 5"));
+        }
+    }
+    fs::remove_file(name).expect("could not delete file");
+}
+
+#[test]
+fn stream_scan() {
+    use std::io::Cursor;
+    use trufflehunter::{scan_stream, ScanEnd};
+    let text = "2000-1-3 1:00:00 skip\n\
+                2000-1-3 2:00:00 also skip\n\
+                garbage before\n\
+                2000-1-3 3:00:00 match\n\
+                more match\n\
+                2000-1-3 4:00:00 past the end\n\
+                never read\n";
+    let mut cursor = Cursor::new(text.as_bytes().to_vec());
+    let mut out = Vec::new();
+    let end = scan_stream(
+        &mut cursor,
+        date("2000-1-3 3:00:00"),
+        date("2000-1-3 3:30:00"),
+        &DATE,
+        1,
+        0,
+        0,
+        |_idx, line| out.push(line.to_string()),
+    )
+    .expect("scan failed");
+    assert_eq!(ScanEnd::EndReached, end);
+    assert_eq!(3, out.len());
+    assert!(out[0].contains("garbage before"));
+    assert!(out[1].contains("match"));
+    assert!(out[2].contains("more match"));
 }
 
 #[test]
@@ -513,6 +601,8 @@ fn invalid_utf8() {
         None,
         None,
         DATE.clone(),
+        0,
+        0,
     ) {
         Err(e) => panic!("error: {:?}", e),
         Ok((offset, lines)) => {
