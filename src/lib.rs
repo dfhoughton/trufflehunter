@@ -1,14 +1,12 @@
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
-extern crate larry;
-use larry::Larry;
-extern crate chrono;
+
 use chrono::{NaiveDate, NaiveDateTime};
-extern crate regex;
+use larry::Larry;
 use regex::Regex;
 
 // need to make this public so it can be seen in main.rs
 #[doc(hidden)]
-pub const DEFAULT_FORMAT : &'static str = r#"(?:[^\d'"`>]|^)(?P<year>[0-9]{4})\D{1,2}(?P<month>[0-9]{1,2})\D{1,2}(?P<day>[0-9]{1,2})\D{1,2}(?P<hour>[0-9]{1,2})\D{1,2}(?P<minute>[0-9]{1,2})\D{1,2}(?P<second>[0-9]{1,2})(?:[^\d'"`<]|$)"#;
+pub const DEFAULT_FORMAT: &str = r#"(?:[^\d'"`>]|^)(?P<year>[0-9]{4})\D{1,2}(?P<month>[0-9]{1,2})\D{1,2}(?P<day>[0-9]{1,2})\D{1,2}(?P<hour>[0-9]{1,2})\D{1,2}(?P<minute>[0-9]{1,2})\D{1,2}(?P<second>[0-9]{1,2})(?:[^\d'"`<]|$)"#;
 
 // need to make this public so it can be seen in main.rs
 #[doc(hidden)]
@@ -24,154 +22,118 @@ pub enum Problem {
 // need to make this public so it can be seen in main.rs
 #[doc(hidden)]
 pub fn fetch_lines(
-    mut larry: Larry,
+    larry: &Larry,
     start: NaiveDateTime,
     end: NaiveDateTime,
     start_offset: Option<usize>,
     end_offset: Option<usize>,
     rx: Regex,
 ) -> Result<(usize, Vec<String>), Problem> {
-    let i1 = if start_offset.is_some() {
-        start_offset.unwrap() - 1
-    } else {
-        0
+    let i1 = start_offset.map_or(0, |o| o - 1);
+    let Some((mut i1, mut t1)) = get_timestamp(larry, i1, &rx, true) else {
+        return Err(Problem::NoTimestamps);
     };
-    if let Some((mut i1, mut t1)) = get_timestamp(&mut larry, i1, &rx, true) {
-        if t1 > end {
-            return Err(Problem::LogAfter);
-        }
-        let i2 = if end_offset.is_some() {
-            end_offset.unwrap() - 1
-        } else {
-            larry.len() - 1
-        };
-        if let Some((mut i2, mut t2)) = get_timestamp(&mut larry, i2, &rx, false) {
-            if t2 < start {
-                return Err(Problem::LogBefore);
-            }
-            if t2 < t1 {
-                return Err(Problem::MisorderedTimestamps(
-                    i1,
-                    t1,
-                    larry.get(i1).unwrap().to_owned(),
-                    i2,
-                    t2,
-                    larry.get(i2).unwrap().to_owned(),
-                ));
-            }
-            if t1 >= start {
-                show_from(larry, i1, end, rx, end_offset)
-            } else {
-                // find first line in range via binary search
-                loop {
-                    if i2 - i1 < 10 {
-                        // search linearly
-                        let mut i = i1 + 1;
-                        while i <= i2 {
-                            let (i3, t3) = get_timestamp(&mut larry, i, &rx, true).unwrap();
-                            if t3 < t1 {
-                                return Err(Problem::MisorderedTimestamps(
-                                    i1,
-                                    t1,
-                                    larry.get(i1).unwrap().to_owned(),
-                                    i3,
-                                    t3,
-                                    larry.get(i3).unwrap().to_owned(),
-                                ));
-                            }
-                            if t3 > t2 {
-                                return Err(Problem::MisorderedTimestamps(
-                                    i3,
-                                    t3,
-                                    larry.get(i3).unwrap().to_owned(),
-                                    i2,
-                                    t2,
-                                    larry.get(i2).unwrap().to_owned(),
-                                ));
-                            }
-                            if t3 >= start {
-                                return show_from(larry, i3, end, rx, end_offset);
-                            }
-                            i = i3 + 1;
-                        }
-                        unreachable!();
-                    }
-                    let i = estimate_index(&start, i1, &t1, i2, &t2);
-                    let (i3, t3) = get_timestamp(&mut larry, i, &rx, true).unwrap();
-                    let mut flipped_once = false;
-                    let (i3, t3) = if i3 == i2 {
-                        // we've found two adjacent timestamps that bracket the start time
-                        flipped_once = true;
-                        get_timestamp(&mut larry, i, &rx, false).unwrap()
-                    } else {
-                        (i3, t3)
-                    };
-                    if flipped_once && i3 == i1 {
-                        return show_from(larry, i2, end, rx, end_offset);
-                    }
-                    if t3 < t1 {
-                        return Err(Problem::MisorderedTimestamps(
-                            i1,
-                            t1,
-                            larry.get(i1).unwrap().to_owned(),
-                            i3,
-                            t3,
-                            larry.get(i3).unwrap().to_owned(),
-                        ));
-                    }
-                    if t3 > t2 {
-                        return Err(Problem::MisorderedTimestamps(
-                            i3,
-                            t3,
-                            larry.get(i3).unwrap().to_owned(),
-                            i2,
-                            t2,
-                            larry.get(i2).unwrap().to_owned(),
-                        ));
-                    }
-                    if t3 == start {
-                        return show_from(larry, i3, end, rx, end_offset);
-                    } else if t3 < start {
-                        i1 = i3;
-                        t1 = t3;
-                    } else {
-                        i2 = i3;
-                        t2 = t3;
-                    }
-                }
-            }
-        } else {
-            Err(Problem::NormallyUnreachable)
-        }
-    } else {
-        Err(Problem::NoTimestamps)
+    if t1 > end {
+        return Err(Problem::LogAfter);
     }
+    let i2 = end_offset.unwrap_or(larry.len()) - 1;
+    let Some((mut i2, mut t2)) = get_timestamp(larry, i2, &rx, false) else {
+        return Err(Problem::NormallyUnreachable);
+    };
+    if t2 < start {
+        return Err(Problem::LogBefore);
+    }
+    if t2 < t1 {
+        return Err(misordered(larry, i1, t1, i2, t2));
+    }
+    if t1 >= start {
+        return show_from(larry, i1, end, &rx, end_offset);
+    }
+    // find first line in range via binary search
+    loop {
+        if i2 - i1 < 10 {
+            // search linearly
+            let mut i = i1 + 1;
+            while i <= i2 {
+                let (i3, t3) = get_timestamp(larry, i, &rx, true).unwrap();
+                if t3 < t1 {
+                    return Err(misordered(larry, i1, t1, i3, t3));
+                }
+                if t3 > t2 {
+                    return Err(misordered(larry, i3, t3, i2, t2));
+                }
+                if t3 >= start {
+                    return show_from(larry, i3, end, &rx, end_offset);
+                }
+                i = i3 + 1;
+            }
+            unreachable!();
+        }
+        let i = estimate_index(&start, i1, &t1, i2, &t2);
+        let (i3, t3) = get_timestamp(larry, i, &rx, true).unwrap();
+        let mut flipped_once = false;
+        let (i3, t3) = if i3 == i2 {
+            // we've found two adjacent timestamps that bracket the start time
+            flipped_once = true;
+            get_timestamp(larry, i, &rx, false).unwrap()
+        } else {
+            (i3, t3)
+        };
+        if flipped_once && i3 == i1 {
+            return show_from(larry, i2, end, &rx, end_offset);
+        }
+        if t3 < t1 {
+            return Err(misordered(larry, i1, t1, i3, t3));
+        }
+        if t3 > t2 {
+            return Err(misordered(larry, i3, t3, i2, t2));
+        }
+        if t3 == start {
+            return show_from(larry, i3, end, &rx, end_offset);
+        } else if t3 < start {
+            i1 = i3;
+            t1 = t3;
+        } else {
+            i2 = i3;
+            t2 = t3;
+        }
+    }
+}
+
+fn misordered(larry: &Larry, i1: usize, t1: NaiveDateTime, i2: usize, t2: NaiveDateTime) -> Problem {
+    Problem::MisorderedTimestamps(
+        i1,
+        t1,
+        larry.get(i1).unwrap_or_default(),
+        i2,
+        t2,
+        larry.get(i2).unwrap_or_default(),
+    )
 }
 
 // show the lines after start index i up to a timestamp at or after end
 fn show_from(
-    mut larry: Larry,
+    larry: &Larry,
     i: usize,
     end: NaiveDateTime,
-    rx: Regex,
+    rx: &Regex,
     end_offset: Option<usize>,
 ) -> Result<(usize, Vec<String>), Problem> {
-    let offset = larry.offset(i).unwrap();
-    let mut end_offset = if let Some(o) = end_offset {
-        o
-    } else {
-        larry.len()
-    };
-    end_offset -= i;
-    larry.file.seek(SeekFrom::Start(offset)).ok();
-    let reader = BufReader::new(larry.file);
-    let mut vec = vec![];
-    for (i, line) in reader.lines().enumerate() {
-        if i == end_offset {
+    let offset = larry.offset(i).map_err(|_| Problem::NormallyUnreachable)?;
+    let end_offset = end_offset.unwrap_or(larry.len()) - i;
+    let mut file = larry
+        .try_clone_file()
+        .map_err(|_| Problem::NormallyUnreachable)?;
+    file.seek(SeekFrom::Start(offset))
+        .map_err(|_| Problem::NormallyUnreachable)?;
+    let reader = BufReader::new(file);
+    let mut vec = Vec::new();
+    for (j, line) in reader.lines().enumerate() {
+        if j == end_offset {
             break;
         }
-        let s = line.unwrap();
-        if let Some(nd) = timestamp(s.as_ref(), &rx) {
+        let s = line.map_err(|_| Problem::NormallyUnreachable)?;
+        if let Some(nd) = timestamp(&s, rx) {
             if nd >= end {
                 break;
             }
@@ -193,8 +155,8 @@ fn estimate_index(
         // at this point t cannot be after t2
         i1
     } else {
-        let numerator = t.timestamp() - t1.timestamp();
-        let denominator = t2.timestamp() - t1.timestamp();
+        let numerator = t.and_utc().timestamp() - t1.and_utc().timestamp();
+        let denominator = t2.and_utc().timestamp() - t1.and_utc().timestamp();
         let f = numerator as f64 / denominator as f64;
         let n = (i2 + 1 - i1) as f64;
         let estimate = i1 + (n * f).round() as usize;
@@ -210,7 +172,7 @@ fn estimate_index(
 }
 
 fn get_timestamp(
-    larry: &mut Larry,
+    larry: &Larry,
     i: usize,
     time_format: &Regex,
     down: bool,
@@ -219,7 +181,7 @@ fn get_timestamp(
     loop {
         match larry.get(i) {
             Ok(s) => {
-                if let Some(nd) = timestamp(s.as_ref(), time_format) {
+                if let Some(nd) = timestamp(&s, time_format) {
                     return Some((i, nd));
                 }
                 if down {
@@ -236,71 +198,12 @@ fn get_timestamp(
 }
 
 fn timestamp(line: &str, time_format: &Regex) -> Option<NaiveDateTime> {
-    if let Some(captures) = time_format.captures(line) {
-        let mut y = 0;
-        let m;
-        let d;
-        let h;
-        let mn;
-        let s;
-        if let Some(year) = captures.name("year") {
-            if let Ok(year) = year.as_str().parse::<i32>() {
-                y = year;
-            }
-        } else {
-            return None;
-        }
-        if let Some(month) = captures.name("month") {
-            if let Ok(month) = month.as_str().parse::<u32>() {
-                m = month;
-            } else {
-                return None;
-            }
-        } else {
-            return None;
-        }
-        if let Some(day) = captures.name("day") {
-            if let Ok(day) = day.as_str().parse::<u32>() {
-                d = day;
-            } else {
-                return None;
-            }
-        } else {
-            return None;
-        }
-        if let Some(hour) = captures.name("hour") {
-            if let Ok(hour) = hour.as_str().parse::<u32>() {
-                h = hour;
-            } else {
-                return None;
-            }
-        } else {
-            return None;
-        }
-        if let Some(minute) = captures.name("minute") {
-            if let Ok(minute) = minute.as_str().parse::<u32>() {
-                mn = minute;
-            } else {
-                return None;
-            }
-        } else {
-            return None;
-        }
-        if let Some(second) = captures.name("second") {
-            if let Ok(second) = second.as_str().parse::<u32>() {
-                s = second;
-            } else {
-                return None;
-            }
-        } else {
-            return None;
-        }
-        if let Some(nd) = NaiveDate::from_ymd_opt(y, m, d) {
-            nd.and_hms_opt(h, mn, s)
-        } else {
-            None
-        }
-    } else {
-        None
-    }
+    let captures = time_format.captures(line)?;
+    let year = captures.name("year")?.as_str().parse::<i32>().unwrap_or(0);
+    let month = captures.name("month")?.as_str().parse::<u32>().ok()?;
+    let day = captures.name("day")?.as_str().parse::<u32>().ok()?;
+    let hour = captures.name("hour")?.as_str().parse::<u32>().ok()?;
+    let minute = captures.name("minute")?.as_str().parse::<u32>().ok()?;
+    let second = captures.name("second")?.as_str().parse::<u32>().ok()?;
+    NaiveDate::from_ymd_opt(year, month, day)?.and_hms_opt(hour, minute, second)
 }

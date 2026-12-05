@@ -1,160 +1,114 @@
-#[macro_use]
-extern crate clap;
-use clap::{App, ArgMatches};
 use std::path::Path;
 use std::process;
-extern crate two_timer;
-use two_timer::parse;
-extern crate larry;
+
+use clap::{CommandFactory, Parser};
 use larry::Larry;
-extern crate regex;
 use regex::Regex;
-extern crate trufflehunter;
 use trufflehunter::{fetch_lines, Problem, DEFAULT_FORMAT};
 
+#[derive(Parser)]
+#[command(name = "hun", version, author, about)]
+struct Args {
+    /// The log file to search in
+    log: Option<String>,
+    /// The period of time to search for events in
+    when: Vec<String>,
+    /// The time stamp format
+    #[arg(short = 'f', long, value_name = "rx")]
+    format: Option<String>,
+    /// Long help information explaining formats and time expressions
+    #[arg(long)]
+    long_help: bool,
+    /// Provide the precise time range and line numbers
+    #[arg(long)]
+    verbose: bool,
+    /// The first line to search from
+    #[arg(short = 's', long = "start-line", value_name = "n")]
+    start: Option<usize>,
+    /// The last line to search to
+    #[arg(short = 'e', long = "end-line", value_name = "n")]
+    end: Option<usize>,
+}
+
 fn main() {
-    let options = app().get_matches();
-    if options.is_present("long_help") {
-        app().print_help().ok();
+    let args = Args::parse();
+    if args.long_help {
+        let mut cmd = Args::command();
+        cmd.print_help().ok();
         println!("\n\n{}", long_help());
-        process::exit(0)
+        return;
     }
-    if let Some(file_name) = options.value_of("LOG") {
-        if let Some(values) = options.values_of("WHEN") {
-            let expr = values.collect::<Vec<&str>>().join(" ");
-            match parse(&expr, None) {
-                Ok((d1, d2, _)) => {
-                    match Larry::new(Path::new(file_name)) {
-                        Ok(larry) => {
-                            let pat = options.value_of("format").unwrap_or(DEFAULT_FORMAT);
-                            match Regex::new(pat) {
-                                Err(error) => usage(
-                                    &format!("problem with format \"{}\": {}", pat, error),
-                                    options,
-                                ),
-                                Ok(rx) => {
-                                    let start_offset = if let Some(s) = options.value_of("start") {
-                                        match s.parse::<usize>() {
-                                            Err(_) => {
-                                                return usage(
-                                                    &format!(
-                                                    "cannot parse --start-line {} as a line number",
-                                                    s
-                                                ),
-                                                    options,
-                                                );
-                                            }
-                                            Ok(v) => {
-                                                if v == 0 {
-                                                    return usage(
-                                                        "--start-line must be greater than 0",
-                                                        options,
-                                                    );
-                                                }
-                                                Some(v)
-                                            }
-                                        }
-                                    } else {
-                                        None
-                                    };
-                                    let end_offset = if let Some(e) = options.value_of("end") {
-                                        match e.parse::<usize>() {
-                                            Err(_) => {
-                                                return usage(&format!("cannot parse --end-line {} as a line number", e), options);
-                                            }
-                                            Ok(v) => {
-                                                if v == 0 {
-                                                    return usage(
-                                                        "--end-line must be greater than 0",
-                                                        options,
-                                                    );
-                                                }
-                                                Some(v)
-                                            }
-                                        }
-                                    } else {
-                                        None
-                                    };
-                                    if start_offset.is_some()
-                                        && end_offset.is_some()
-                                        && start_offset.unwrap() > end_offset.unwrap()
-                                    {
-                                        let start_offset = start_offset.unwrap();
-                                        let end_offset = end_offset.unwrap();
-                                        return usage(
-                                            &format!(
-                                                "--start-line {} is greater than --end-line {}",
-                                                start_offset, end_offset
-                                            ),
-                                            options,
-                                        );
-                                    }
-                                    if options.is_present("verbose") {
-                                        println!("searching for events in the range {} - {}", d1, d2);
-                                    }
-                                    match fetch_lines(larry, d1, d2, start_offset, end_offset, rx) {
-                                    Err(p) => match p {
-                                        Problem::NoTimestamps => eprintln!("no timestamps found"),
-                                        Problem::LogAfter => eprintln!("events in log are after period sought"),
-                                        Problem::LogBefore => eprintln!("events in log are before period sought"),
-                                        Problem::MisorderedTimestamps(i1, t1, l1, i2, t2, l2) => {
-                                            eprintln!("the timestamp on line {}, {}, is misordered relative to that on line {}, {}\nline {}: {}line {}: {}", i1, t1, i2, t2, i1, l1, i2, l2)
-                                        }
-                                        Problem::NormallyUnreachable => unreachable!()
-                                    },
-                                    Ok((offset, lines)) => {
-                                        if options.is_present("verbose") {
-                                            if lines.len() == 0 {
-                                                println!("no events found");
-                                            } else {
-                                                println!("lines {} - {}", offset, offset + lines.len() - 1);
-                                            }
-                                        }
-                                        for line in lines {
-                                            println!("{}", line);
-                                        }
-                                    }
-                                }
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            usage(&format!("problem with file {}: {}", file_name, e), options)
-                        }
-                    }
-                }
-                Err(e) => usage(
-                    &format!("problem with time \"{}\": {}", expr, e.msg()),
-                    options,
-                ),
-            }
-        } else {
-            usage("no time expression provided", options);
+    if let Err(msg) = run(&args) {
+        eprintln!("ERROR: {}\n\n{}", msg, Args::command().render_usage());
+        process::exit(1);
+    }
+}
+
+fn run(args: &Args) -> Result<(), String> {
+    let Some(log) = &args.log else {
+        return Err("no log file provided".to_string());
+    };
+    if args.when.is_empty() {
+        return Err("no time expression provided".to_string());
+    }
+    let expr = args.when.join(" ");
+    let range = two_timer::parse(&expr, None)
+        .map_err(|e| format!("problem with time \"{}\": {}", expr, e.msg()))?;
+    let (d1, d2) = (range.start, range.end);
+    let larry = Larry::new(Path::new(log))
+        .map_err(|e| format!("problem with file {}: {}", log, e))?;
+    let pat = args.format.as_deref().unwrap_or(DEFAULT_FORMAT);
+    let rx = Regex::new(pat)
+        .map_err(|error| format!("problem with format \"{}\": {}", pat, error))?;
+    let start_offset = check_line(args.start, "--start-line")?;
+    let end_offset = check_line(args.end, "--end-line")?;
+    if let (Some(s), Some(e)) = (start_offset, end_offset) {
+        if s > e {
+            return Err(format!(
+                "--start-line {} is greater than --end-line {}",
+                s, e
+            ));
         }
-    } else {
-        usage("no log file provided", options);
+    }
+    if args.verbose {
+        println!("searching for events in the range {} - {}", d1, d2);
+    }
+    match fetch_lines(&larry, d1, d2, start_offset, end_offset, rx) {
+        Err(p) => Err(describe_problem(&p)),
+        Ok((offset, lines)) => {
+            if args.verbose {
+                if lines.is_empty() {
+                    println!("no events found");
+                } else {
+                    println!("lines {} - {}", offset, offset + lines.len() - 1);
+                }
+            }
+            for line in &lines {
+                println!("{}", line);
+            }
+            Ok(())
+        }
     }
 }
 
-fn app<'a>() -> App<'a, 'a> {
-    clap_app!(
-        hun =>
-        (version: crate_version!())
-        (author: crate_authors!("\n"))
-        (about: crate_description!())
-        (@arg LOG: "The log file to search in")
-        (@arg WHEN: ... "The period of time to search for events in")
-        (@arg format: -f --format [rx] +takes_value "The time stamp format")
-        (@arg long_help: --("long-help") "Long help information explaining formats and time expressions")
-        (@arg verbose: --("verbose") "Provide the precise time range and line numbers")
-        (@arg start: -s --("start-line") [n] +takes_value "The first line to search from")
-        (@arg end: -e --("end-line") [n] +takes_value "The last line to search to")
-    )
+fn check_line(value: Option<usize>, flag: &str) -> Result<Option<usize>, String> {
+    match value {
+        Some(0) => Err(format!("{} must be greater than 0", flag)),
+        other => Ok(other),
+    }
 }
 
-fn usage<'a>(msg: &str, matches: ArgMatches<'a>) {
-    println!("ERROR: {}\n\n{}", msg, matches.usage());
-    process::exit(1)
+fn describe_problem(p: &Problem) -> String {
+    match p {
+        Problem::NoTimestamps => "no timestamps found".to_string(),
+        Problem::LogAfter => "events in log are after period sought".to_string(),
+        Problem::LogBefore => "events in log are before period sought".to_string(),
+        Problem::MisorderedTimestamps(i1, t1, l1, i2, t2, l2) => format!(
+            "the timestamp on line {}, {}, is misordered relative to that on line {}, {}\nline {}: {}\nline {}: {}",
+            i1, t1, i2, t2, i1, l1, i2, l2
+        ),
+        Problem::NormallyUnreachable => unreachable!(),
+    }
 }
 
 fn long_help() -> String {

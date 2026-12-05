@@ -1,23 +1,17 @@
 // some sanity tests
-extern crate trufflehunter;
 use std::fs;
-use trufflehunter::{fetch_lines, Problem, DEFAULT_FORMAT};
-extern crate chrono;
-use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, Timelike};
-extern crate regex;
-use regex::Regex;
-#[macro_use]
-extern crate lazy_static;
 use std::path::Path;
-extern crate larry;
-use larry::Larry;
-extern crate rand;
-use rand::random;
+use std::sync::LazyLock;
 
-lazy_static! {
-    static ref DATE: Regex = Regex::new(DEFAULT_FORMAT).unwrap();
-    static ref LOG_LINE: Regex = Regex::new(r"(?m)^(.*?)\s+(\d+) (\d+)\s*$").unwrap();
-}
+use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, Timelike};
+use larry::Larry;
+use rand::random;
+use regex::Regex;
+use trufflehunter::{fetch_lines, Problem, DEFAULT_FORMAT};
+
+static DATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(DEFAULT_FORMAT).unwrap());
+static LOG_LINE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^(.*?)\s+(\d+) (\d+)\s*$").unwrap());
 
 // parse a date
 fn date(s: &str) -> NaiveDateTime {
@@ -28,7 +22,10 @@ fn date(s: &str) -> NaiveDateTime {
     let hour = caps["hour"].parse::<u32>().unwrap();
     let minute = caps["minute"].parse::<u32>().unwrap();
     let second = caps["second"].parse::<u32>().unwrap();
-    NaiveDate::from_ymd(year, month, day).and_hms(hour, minute, second)
+    NaiveDate::from_ymd_opt(year, month, day)
+        .unwrap()
+        .and_hms_opt(hour, minute, second)
+        .unwrap()
 }
 
 #[test]
@@ -51,16 +48,16 @@ fn simple_log() {
 "#,
     )
     .expect("could not write file");
-    let larry = Larry::new(&Path::new(name)).expect("could not make larry");
+    let larry = Larry::new(Path::new(name)).expect("could not make larry");
     match fetch_lines(
-        larry,
+        &larry,
         date("2000-1-3 3:00:00"),
         date("2000-1-3 3:00:01"),
         None,
         None,
         DATE.clone(),
     ) {
-        Err(e) => assert!(false, format!("error: {:?}", e)),
+        Err(e) => panic!("error: {:?}", e),
         Ok((offset, lines)) => {
             assert_eq!(6, offset);
             assert!(lines[0].contains("what we're looking for"));
@@ -112,16 +109,16 @@ more garbage
 "#,
     )
     .expect("could not write file");
-    let larry = Larry::new(&Path::new(name)).expect("could not make larry");
+    let larry = Larry::new(Path::new(name)).expect("could not make larry");
     match fetch_lines(
-        larry,
+        &larry,
         date("2000-1-3 3:00:00"),
         date("2000-1-3 3:00:01"),
         None,
         None,
         DATE.clone(),
     ) {
-        Err(e) => assert!(false, format!("error: {:?}", e)),
+        Err(e) => panic!("error: {:?}", e),
         Ok((offset, lines)) => {
             assert_eq!(16, offset);
             assert_eq!(3, lines.len());
@@ -189,16 +186,16 @@ more garbage
     let tests = extract_tests(text);
     assert_eq!(11, tests.len());
     for (date, o, n) in tests {
-        let larry = Larry::new(&Path::new(name)).expect("could not make larry");
+        let larry = Larry::new(Path::new(name)).expect("could not make larry");
         match fetch_lines(
-            larry,
+            &larry,
             date,
             date.with_second(59).unwrap(),
             None,
             None,
             DATE.clone(),
         ) {
-            Err(e) => assert!(false, format!("error: {:?}", e)),
+            Err(e) => panic!("error: {:?}", e),
             Ok((offset, lines)) => {
                 assert_eq!(o, offset);
                 assert_eq!(n, lines.len());
@@ -222,9 +219,9 @@ fn big_time_test(name: &str, text: &str, count: usize) {
         } else {
             end = d1 + Duration::seconds(2);
         }
-        let larry = Larry::new(&Path::new(name)).expect("could not make larry");
-        match fetch_lines(larry, d1, end, None, None, DATE.clone()) {
-            Err(e) => assert!(false, format!("error: {:?}", e)),
+        let larry = Larry::new(Path::new(name)).expect("could not make larry");
+        match fetch_lines(&larry, d1, end, None, None, DATE.clone()) {
+            Err(e) => panic!("error: {:?}", e),
             Ok((offset, lines)) => {
                 assert_eq!(o, offset);
                 assert_eq!(n, lines.len());
@@ -316,16 +313,16 @@ fn start_line_works() {
 "#,
     )
     .expect("could not write file");
-    let larry = Larry::new(&Path::new(name)).expect("could not make larry");
+    let larry = Larry::new(Path::new(name)).expect("could not make larry");
     match fetch_lines(
-        larry,
+        &larry,
         date("2000-1-3 2:00:00"),
         date("2000-1-3 2:30:00"),
         Some(3),
         None,
         DATE.clone(),
     ) {
-        Err(e) => assert!(false, format!("error: {:?}", e)),
+        Err(e) => panic!("error: {:?}", e),
         Ok((_, lines)) => {
             assert_eq!(1, lines.len());
             assert!(lines[0].contains("what we're looking for"));
@@ -346,16 +343,16 @@ fn end_line_works() {
 "#,
     )
     .expect("could not write file");
-    let larry = Larry::new(&Path::new(name)).expect("could not make larry");
+    let larry = Larry::new(Path::new(name)).expect("could not make larry");
     match fetch_lines(
-        larry,
+        &larry,
         date("2000-1-3 2:00:00"),
         date("2000-1-3 2:30:00"),
         None,
         Some(2),
         DATE.clone(),
     ) {
-        Err(e) => assert!(false, format!("error: {:?}", e)),
+        Err(e) => panic!("error: {:?}", e),
         Ok((_, lines)) => {
             assert_eq!(1, lines.len());
             assert!(lines[0].contains("what we're looking for"));
@@ -376,9 +373,9 @@ fn before_log() {
 "#,
     )
     .expect("could not write file");
-    let larry = Larry::new(&Path::new(name)).expect("could not make larry");
+    let larry = Larry::new(Path::new(name)).expect("could not make larry");
     match fetch_lines(
-        larry,
+        &larry,
         date("2000-1-3 1:00:00"),
         date("2000-1-3 1:30:00"),
         None,
@@ -386,13 +383,13 @@ fn before_log() {
         DATE.clone(),
     ) {
         Err(e) => match e {
-            Problem::LogAfter => assert!(true),
+            Problem::LogAfter => {}
             _ => {
                 println!("{:?}", e);
-                assert!(false, "wrong error")
+                panic!("wrong error")
             }
         },
-        Ok(_) => assert!(false, "this was supposed to throw an error"),
+        Ok(_) => panic!("this was supposed to throw an error"),
     }
     fs::remove_file(name).expect("could not delete file");
 }
@@ -409,9 +406,9 @@ fn after_log() {
 "#,
     )
     .expect("could not write file");
-    let larry = Larry::new(&Path::new(name)).expect("could not make larry");
+    let larry = Larry::new(Path::new(name)).expect("could not make larry");
     match fetch_lines(
-        larry,
+        &larry,
         date("2000-1-3 4:00:00"),
         date("2000-1-3 4:30:00"),
         None,
@@ -419,13 +416,13 @@ fn after_log() {
         DATE.clone(),
     ) {
         Err(e) => match e {
-            Problem::LogBefore => assert!(true),
+            Problem::LogBefore => {}
             _ => {
                 println!("{:?}", e);
-                assert!(false, "wrong error")
+                panic!("wrong error")
             }
         },
-        Ok(_) => assert!(false, "this was supposed to throw an error"),
+        Ok(_) => panic!("this was supposed to throw an error"),
     }
     fs::remove_file(name).expect("could not delete file");
 }
@@ -441,9 +438,9 @@ fn misordered() {
 "#,
     )
     .expect("could not write file");
-    let larry = Larry::new(&Path::new(name)).expect("could not make larry");
+    let larry = Larry::new(Path::new(name)).expect("could not make larry");
     match fetch_lines(
-        larry,
+        &larry,
         date("2000-1-3 1:00:00"),
         date("2000-1-3 3:00:00"),
         None,
@@ -451,15 +448,15 @@ fn misordered() {
         DATE.clone(),
     ) {
         Err(e) => match e {
-            Problem::MisorderedTimestamps(..) => assert!(true),
+            Problem::MisorderedTimestamps(..) => {}
             _ => {
                 println!("{:?}", e);
-                assert!(false, "wrong error")
+                panic!("wrong error")
             }
         },
         Ok((offset, lines)) => {
             println!("offset: {}\nlines: {:?}", offset, lines);
-            assert!(false, "this was supposed to throw an error")
+            panic!("this was supposed to throw an error")
         }
     }
     fs::remove_file(name).expect("could not delete file");
@@ -476,9 +473,9 @@ also not a timestamp
 "#,
     )
     .expect("could not write file");
-    let larry = Larry::new(&Path::new(name)).expect("could not make larry");
+    let larry = Larry::new(Path::new(name)).expect("could not make larry");
     match fetch_lines(
-        larry,
+        &larry,
         date("2000-1-3 1:00:00"),
         date("2000-1-3 3:00:00"),
         None,
@@ -486,15 +483,15 @@ also not a timestamp
         DATE.clone(),
     ) {
         Err(e) => match e {
-            Problem::NoTimestamps => assert!(true),
+            Problem::NoTimestamps => {}
             _ => {
                 println!("{:?}", e);
-                assert!(false, "wrong error")
+                panic!("wrong error")
             }
         },
         Ok((offset, lines)) => {
             println!("offset: {}\nlines: {:?}", offset, lines);
-            assert!(false, "this was supposed to throw an error")
+            panic!("this was supposed to throw an error")
         }
     }
     fs::remove_file(name).expect("could not delete file");
