@@ -2,23 +2,22 @@
 log file searching utility
 
 ```
-USAGE:
-    hun [FLAGS] [OPTIONS] [ARGS]
+log searching utility
 
-FLAGS:
-    -h, --help         Prints help information
-        --long-help    Long help information explaining formats and time expressions
-    -V, --version      Prints version information
-        --verbose      Provide the precise time range and line numbers
+Usage: hun [OPTIONS] [LOG] [WHEN]...
 
-OPTIONS:
-    -e, --end-line <n>      The last line to search to
-    -f, --format <rx>       The time stamp format
-    -s, --start-line <n>    The first line to search from
+Arguments:
+  [LOG]      The log file to search in
+  [WHEN]...  The period of time to search for events in
 
-ARGS:
-    <LOG>        The log file to search in
-    <WHEN>...    The period of time to search for events in
+Options:
+  -f, --format <rx>     The time stamp format
+      --long-help       Long help information explaining formats and time expressions
+      --verbose         Provide the precise time range and line numbers
+  -s, --start-line <n>  The first line to search from
+  -e, --end-line <n>    The last line to search to
+  -h, --help            Print help
+  -V, --version         Print version
 ```
 
 
